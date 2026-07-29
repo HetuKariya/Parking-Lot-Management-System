@@ -1,23 +1,27 @@
-# Multi-Vehicle Parking Lot Management System (C++17)
+# Parking Lot Management System (C++17)
 
-A fully working, tested C++ implementation of the classic parking-lot LLD
-(Low-Level Design) 
+This is my implementation of the classic parking-lot design problem you
+see in almost every SDE low-level design round (Amazon, Uber, Ola,
+Flipkart all ask some version of this). I built it to actually practice
+defending OOP design decisions out loud, not just to get something
+compiling.
 
-## Build & Run
+## How to build and run it
 
 ```bash
 mkdir build && cd build
 cmake .. -DCMAKE_BUILD_TYPE=Release
-make
+mingw32-make
 
-./parking_lot_demo      # run the demo
-./tests/run_tests       # run all 12 unit/integration tests
+./parking_lot_demo      # runs the demo
+./tests/run_tests       # runs all 12 unit/integration tests
 ```
 
-No external dependencies — the test harness (`tests/MiniTest.h`) is a
-tiny header-only framework, so the whole thing builds with just CMake +
-g++/clang, no network fetch of GoogleTest required. Swap it for
-GoogleTest/Catch2 trivially if your CI pipeline already has it.
+No external test framework needed — `tests/MiniTest.h` is a small
+header-only harness I wrote so the whole project builds with just CMake
+and g++, without pulling in GoogleTest over the network. If you've got
+GoogleTest/Catch2 already set up in your CI, swapping it in wouldn't
+take much.
 
 ## Architecture
 
@@ -34,64 +38,65 @@ FeeStrategy (abstract)          ParkingObserver (abstract)
 ParkingTicket        ParkingLot (Singleton, owns everything above)
 ```
 
-## OOP concepts mapped to code
+## Where each OOP concept actually shows up
 
 | Concept | Where |
 |---|---|
-| Abstraction | `Vehicle`, `ParkingSpot`, `FeeStrategy`, `ParkingObserver` are pure virtual interfaces |
-| Inheritance | `Bike/Car/Truck` from `Vehicle`; `CompactSpot/LargeSpot/HandicappedSpot` from `ParkingSpot` |
-| Polymorphism | `findAvailableSpot()` calls `canFitVehicle()` through a base pointer — resolved via vtable at runtime, no `if/else` on type |
-| Encapsulation | `ParkingSpot::occupied_` is private; only `park()`/`unpark()` can mutate it, and they enforce invariants |
-| RAII | `ParkingLot` takes `std::unique_ptr<Vehicle>` ownership on park, releases it back to the caller on unpark; spots are `std::unique_ptr<ParkingSpot>` owned by the lot |
-| Singleton | `ParkingLot::getInstance()` — Meyers' singleton, thread-safe by C++11 static-init guarantee |
-| Strategy | `FeeStrategy` — swap `HourlyFeeStrategy` for `FlatFeeStrategy` at runtime with zero changes to `ParkingLot` |
-| Observer | `ParkingObserver`/`DisplayBoard` — `ParkingLot` broadcasts availability changes without knowing who's listening |
-| Exception safety | Custom exception hierarchy (`ParkingLotFullException`, `InvalidTicketException`) instead of error codes or silent nullptr returns |
+| Abstraction | `Vehicle`, `ParkingSpot`, `FeeStrategy`, `ParkingObserver` are all pure virtual interfaces |
+| Inheritance | `Bike/Car/Truck` extend `Vehicle`; `CompactSpot/LargeSpot/HandicappedSpot` extend `ParkingSpot` |
+| Polymorphism | `findAvailableSpot()` calls `canFitVehicle()` through a base class pointer — resolved at runtime via the vtable, no type-checking `if/else` chain anywhere |
+| Encapsulation | `ParkingSpot::occupied_` is private; the only way to change it is through `park()`/`unpark()`, which enforce the invariants themselves |
+| RAII | `ParkingLot` takes ownership of a `std::unique_ptr<Vehicle>` when it's parked and hands it back on unpark; spots are owned the same way |
+| Singleton | `ParkingLot::getInstance()` — Meyers' singleton, so it's thread-safe without extra locking for the init itself |
+| Strategy | `FeeStrategy` — you can swap `HourlyFeeStrategy` for `FlatFeeStrategy` at runtime without touching `ParkingLot` at all |
+| Observer | `ParkingObserver`/`DisplayBoard` — the lot broadcasts availability changes without caring who's actually listening |
+| Exceptions | Custom hierarchy (`ParkingLotFullException`, `InvalidTicketException`) instead of error codes or returning nullptr and hoping the caller checks |
 
-## Talking points for the interview (be ready to defend these)
+## Questions I'd expect in an interview about this (and how I'd answer them)
 
-**"Why abstract class instead of a plain enum + switch?"**
-Because every time you add a vehicle/spot type, a switch-based design
-forces you to touch every function that switches on it. The abstract
-class puts the type-specific behavior next to the type itself
-(Open/Closed Principle) — `findAvailableSpot()` never needs to change
-when a new spot type is added.
+**Why an abstract class instead of just an enum + switch statement?**
+Because every time you add a new vehicle or spot type with a switch-based
+design, you end up touching every function that switches on it. Putting
+the behavior on the class itself means `findAvailableSpot()` never has
+to change when a new spot type gets added — that's the whole point of
+the Open/Closed Principle.
 
-**"Why Singleton for ParkingLot — what breaks without it?"**
-A physical lot is one shared resource with one source of truth for spot
-availability. Two independent instances in the same process could each
-believe the same physical spot is free and double-issue a ticket for it.
-The trade-off: Singletons make unit testing harder (global mutable
-state — see how the tests in `ParkingLotTests.cpp` have to be careful
-about shared state across test cases) and don't extend to *multiple*
-lots in one process.
+**Why is ParkingLot a Singleton — what actually breaks if it isn't?**
+A real parking lot is one physical resource with one source of truth for
+what's free. If you had two independent instances in the same process,
+they could each think the same spot is empty and hand out two tickets
+for it. The honest trade-off here is that Singletons make testing
+annoying (global state — you can see this in `ParkingLotTests.cpp`,
+where the tests have to be careful not to step on each other), and it
+doesn't scale to *multiple* lots in one process without more work.
 
-**"How would you extend this to multiple lots across a city?"**
-Refactor `ParkingLot` from a Singleton into a plain class, and introduce
-a `ParkingLotManager` (itself a Singleton, or just a registry) that owns
-a `std::vector<std::unique_ptr<ParkingLot>>` or `map<LotId, ParkingLot>`.
-Client code goes through the manager to pick a lot (e.g. nearest lot
-with availability) before calling `parkVehicle`. This is a good signal
-you know when to *stop* over-engineering: don't add the manager until
-you actually need multiple lots.
+**How would you extend this to handle multiple lots across a city?**
+I'd pull `ParkingLot` out of being a Singleton and add a
+`ParkingLotManager` on top that owns a collection of lots
+(`vector<unique_ptr<ParkingLot>>` or similar). Callers would go through
+the manager to pick a lot — say, the nearest one with space — before
+calling `parkVehicle`. I'd only add this once it's actually needed
+though; building it upfront would be over-engineering for a problem that
+doesn't exist yet.
 
-**"How would you add a promo/weekend rate without breaking existing code?"**
-Add a new `FeeStrategy` subclass (e.g. `WeekendFlatDiscountStrategy`) and
-inject it via `setFeeStrategy()`. Nothing in `ParkingLot` or
-`ParkingTicket` changes — that's the point of the Strategy pattern.
+**How would you add something like a weekend discount without breaking
+existing code?**
+Just add a new `FeeStrategy` subclass and inject it through
+`setFeeStrategy()`. Nothing in `ParkingLot` or `ParkingTicket` needs to
+change — that's exactly what the Strategy pattern buys you.
 
-**"What happens if two threads park at the same time?"**
-`ParkingLot` guards all shared state with a single `std::mutex`. It's a
-coarse-grained lock (whole-lot lock per operation), which is correct but
-not maximally concurrent — a natural follow-up is per-floor or
-per-spot locking if profiling showed contention.
+**What happens if two threads try to park at the same time?**
+Everything shared is behind one `std::mutex`, so it's correct but
+coarse-grained — the whole lot locks per operation. If this were under
+real load and profiling showed contention, the next step would be
+locking per floor or per spot instead of the whole lot.
 
 ## Project layout
 
 ```
-include/            all headers (public interfaces)
-src/                implementations + main.cpp demo driver
-tests/              MiniTest.h harness + 12 unit/integration tests
-CMakeLists.txt      top-level build (static lib + demo + tests)
+include/            headers (the public interfaces)
+src/                actual implementations + main.cpp demo
+tests/              MiniTest.h harness + 12 tests
+CMakeLists.txt      top-level build config
 tests/CMakeLists.txt
 ```
